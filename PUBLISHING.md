@@ -73,12 +73,12 @@ Declare that Shush does not collect or share user data. The privacy policy is [P
 ./gradlew assembleRelease bundleRelease
 ```
 
-A debug build creates `~/.android/debug.keystore`. Later release builds on that machine sign with it until you pass an upload keystore:
+A debug build creates `~/.android/debug.keystore`. Later release builds on that machine sign with it until you point at an upload keystore through the environment (so passwords never land on the Gradle process argv):
 
 ```bash
-./gradlew bundleRelease \
-  -Pandroid.injected.signing.store.file="$PWD/upload-keystore.jks" \
-  -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
-  -Pandroid.injected.signing.key.alias="$ALIAS" \
-  -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+export SIGNING_STORE_FILE="$PWD/upload-keystore.jks"
+export SIGNING_STORE_PASSWORD="$STORE_PASSWORD"
+export SIGNING_ALIAS="$ALIAS"
+export SIGNING_KEY_PASSWORD="$KEY_PASSWORD"
+./gradlew bundleRelease
 ```
