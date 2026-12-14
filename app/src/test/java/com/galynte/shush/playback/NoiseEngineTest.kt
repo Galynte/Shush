@@ -9,11 +9,15 @@ import com.galynte.shush.ShushApp
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -162,6 +166,60 @@ class NoiseEngineTest {
             assertEquals(0, ended.get())
             assertTrue(thread.isAlive)
         } finally {
+            engine.stop()
+        }
+    }
+
+    /**
+     * If stop() clears the thread field while write() is still blocked, a following
+     * start() can spawn a second loop whose AudioTrack the dying finally block releases.
+     */
+    @Test
+    fun stopKeepsAliveThreadAttachedSoStartCannotRace() {
+        val enteredWrite = CountDownLatch(1)
+        val releaseWrite = AtomicBoolean(false)
+        val releases = AtomicInteger()
+        val track = object : FakeTrack() {
+            override fun write(audioData: ShortArray, offsetInShorts: Int, sizeInShorts: Int): Int {
+                enteredWrite.countDown()
+                while (!releaseWrite.get()) {
+                    try {
+                        Thread.sleep(20)
+                    } catch (_: InterruptedException) {
+                        // Swallow so stop()'s interrupt does not free a stuck write early.
+                    }
+                }
+                return sizeInShorts
+            }
+
+            override fun release() {
+                releases.incrementAndGet()
+            }
+        }
+        val engine = playingEngine(track)
+        try {
+            engine.start()
+            assertTrue(enteredWrite.await(2, TimeUnit.SECONDS))
+            val blocked = audioThread(engine)
+            assertTrue(blocked.isAlive)
+
+            val stopper = Thread { engine.stop() }
+            stopper.start()
+            stopper.join(8_000)
+            assertFalse("stop() should return even when write is stuck", stopper.isAlive)
+            assertTrue(blocked.isAlive)
+            assertSame(blocked, audioThread(engine))
+            assertEquals(0, releases.get())
+
+            engine.start()
+            assertSame("start must not spawn a second audio thread", blocked, audioThread(engine))
+
+            releaseWrite.set(true)
+            blocked.join(2_000)
+            assertFalse(blocked.isAlive)
+            engine.stop()
+        } finally {
+            releaseWrite.set(true)
             engine.stop()
         }
     }

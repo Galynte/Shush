@@ -32,15 +32,51 @@ android {
     signingConfigs {
         getByName("debug")
 
-        // Local release builds can sign with the debug keystore once a debug build has created it.
-        // CI injects the Play upload key with android.injected.signing.* when those secrets exist.
+        // Prefer the upload keystore from the environment so CI never puts passwords on
+        // the Gradle argv (android.injected.signing.* shows up in `ps` and daemon logs).
+        // Fall back to the local debug keystore for unsigned-secret CI / local release tries.
+        val uploadStore = sequenceOf(
+            System.getenv("SIGNING_STORE_FILE"),
+            "upload-keystore.jks",
+        )
+            .mapNotNull { path -> path?.takeIf { it.isNotBlank() }?.let(::file)?.takeIf { it.isFile } }
+            .firstOrNull()
+        val envStorePassword = System.getenv("SIGNING_STORE_PASSWORD")
+            ?: System.getenv("KEYSTORE_PASSWORD")
+        val envKeyAlias = System.getenv("SIGNING_ALIAS")
+            ?: System.getenv("KEY_ALIAS")
+        val envKeyPassword = System.getenv("SIGNING_KEY_PASSWORD")
+            ?: System.getenv("KEY_PASSWORD")
         val debugKeystore = file(System.getProperty("user.home") + "/.android/debug.keystore")
-        if (debugKeystore.exists()) {
-            create("release") {
-                storeFile = debugKeystore
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
+
+        val credentialsComplete =
+            !envStorePassword.isNullOrEmpty() &&
+                !envKeyAlias.isNullOrEmpty() &&
+                !envKeyPassword.isNullOrEmpty()
+        when {
+            uploadStore != null && credentialsComplete -> {
+                create("release") {
+                    storeFile = uploadStore
+                    storePassword = envStorePassword
+                    keyAlias = envKeyAlias
+                    keyPassword = envKeyPassword
+                }
+            }
+            // Fail closed: a present upload keystore without credentials must not
+            // silently fall back to the debug key (the old injected path failed too).
+            uploadStore != null -> {
+                error(
+                    "Found upload keystore at ${uploadStore.path} but " +
+                        "SIGNING_STORE_PASSWORD / SIGNING_ALIAS / SIGNING_KEY_PASSWORD are incomplete.",
+                )
+            }
+            debugKeystore.exists() -> {
+                create("release") {
+                    storeFile = debugKeystore
+                    storePassword = "android"
+                    keyAlias = "androiddebugkey"
+                    keyPassword = "android"
+                }
             }
         }
     }

@@ -29,19 +29,44 @@ class NoiseEngine internal constructor(
     private var audioTrack: AudioTrack? = null
 
     fun start() {
-        if (thread?.isAlive == true) return
-        stopRequested = false
-        thread = Thread(::runLoop, "shush-noise").also { it.start() }
+        synchronized(this) {
+            if (thread?.isAlive == true) return
+            stopRequested = false
+            thread = Thread(::runLoop, "shush-noise").also { it.start() }
+        }
     }
 
     fun stop() {
-        stopRequested = true
-        val current = thread
-        if (current != null && current !== Thread.currentThread()) {
-            current.join(2_000)
+        val current = synchronized(this) {
+            stopRequested = true
+            thread
         }
-        if (thread === current) thread = null
+        if (current != null && current !== Thread.currentThread()) {
+            // Wait outside the lock so releaseTrack() on the audio thread cannot deadlock.
+            if (!joinQuietly(current, JOIN_MS)) {
+                current.interrupt()
+                joinQuietly(current, JOIN_MS)
+            }
+            // A following start() must see the live thread and refuse a second loop.
+            // Clearing here lets a dying finally { releaseTrack() } tear down the new session.
+            if (current.isAlive) {
+                Log.w(TAG, "Audio thread did not exit; leaving it attached")
+                return
+            }
+        }
+        synchronized(this) {
+            if (thread === current) thread = null
+        }
         releaseTrack()
+    }
+
+    private fun joinQuietly(worker: Thread, timeoutMs: Long): Boolean {
+        try {
+            worker.join(timeoutMs)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return !worker.isAlive
     }
 
     private fun runLoop() {
@@ -110,7 +135,11 @@ class NoiseEngine internal constructor(
             track.pause()
             track.flush()
         }
-        Thread.sleep(PAUSED_POLL_MS)
+        try {
+            Thread.sleep(PAUSED_POLL_MS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     private fun writeAll(track: AudioTrack, buffer: ShortArray): Boolean {
@@ -153,6 +182,7 @@ class NoiseEngine internal constructor(
         private const val GAIN_STEP = 0.0015f
         private const val SILENCE = 0.001f
         private const val PAUSED_POLL_MS = 40L
+        private const val JOIN_MS = 2_000L
 
         private fun createTrack(): AudioTrack {
             val min = AudioTrack.getMinBufferSize(

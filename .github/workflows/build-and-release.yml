@@ -98,19 +98,19 @@ jobs:
 
       - name: Build release APK and AAB
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.SIGNING_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          # Passed into app/build.gradle.kts signingConfigs — never on Gradle argv.
+          SIGNING_STORE_FILE: ${{ github.workspace }}/app/upload-keystore.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_ALIAS: ${{ secrets.SIGNING_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
           if [ "${{ steps.signing.outputs.mode }}" = "upload" ]; then
-            ./gradlew assembleRelease bundleRelease --stacktrace \
-              -Pandroid.injected.signing.store.file="${PWD}/app/upload-keystore.jks" \
-              -Pandroid.injected.signing.store.password="${KEYSTORE_PASSWORD}" \
-              -Pandroid.injected.signing.key.alias="${KEY_ALIAS}" \
-              -Pandroid.injected.signing.key.password="${KEY_PASSWORD}"
+            ./gradlew assembleRelease bundleRelease --stacktrace
           else
+            # Drop upload env so the debug-keystore fallback in build.gradle.kts is used.
+            unset SIGNING_STORE_FILE SIGNING_STORE_PASSWORD SIGNING_ALIAS SIGNING_KEY_PASSWORD
             ./gradlew assembleRelease bundleRelease --stacktrace
           fi
 
